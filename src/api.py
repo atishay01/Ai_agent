@@ -29,6 +29,9 @@ from metrics import METRICS
 configure_logging()
 log = logger.bind(component="api")
 
+for _warning in settings.security_warnings():
+    log.warning("insecure configuration: {}", _warning)
+
 
 # ---------------------------------------------------------------------
 # Rate limiter — keyed by X-API-Key when present (per-user), otherwise
@@ -257,13 +260,17 @@ def query(req: QueryRequest, request: Request) -> QueryResponse:
     )
 
 
-@app.get("/metrics")
+@app.get("/metrics", dependencies=[Depends(require_api_key)])
 def metrics() -> dict:
     """Counters for queries, tokens, cost estimate, cache hit rate."""
     return METRICS.snapshot()
 
 
-@app.delete("/session/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+@app.delete(
+    "/session/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_api_key)],
+)
 def delete_session(session_id: str) -> None:
     """Forget prior-turn context for a given session id."""
     clear_session(session_id)

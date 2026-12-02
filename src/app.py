@@ -24,6 +24,12 @@ import dashboard
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000/query")
 SESSION_DELETE_URL = os.environ.get("SESSION_DELETE_URL", "http://localhost:8000/session")
+API_KEY = os.environ.get("API_KEY", "")
+
+
+def _api_headers() -> dict[str, str]:
+    """Headers for backend calls. Sends X-API-Key when the backend requires one."""
+    return {"X-API-Key": API_KEY} if API_KEY else {}
 
 
 # ---------------------------------------------------------------------
@@ -174,7 +180,9 @@ with st.sidebar:
         old_sid = st.session_state.get("session_id")
         if old_sid:
             with contextlib.suppress(requests.RequestException):
-                requests.delete(f"{SESSION_DELETE_URL}/{old_sid}", timeout=5)
+                requests.delete(
+                    f"{SESSION_DELETE_URL}/{old_sid}", headers=_api_headers(), timeout=5
+                )
         st.session_state["session_id"] = uuid.uuid4().hex
         st.rerun()
 
@@ -276,6 +284,7 @@ with tab_chat:
                             "question": question,
                             "session_id": st.session_state["session_id"],
                         },
+                        headers=_api_headers(),
                         timeout=180,
                     )
                     r.raise_for_status()
