@@ -3,7 +3,7 @@
 [![CI](https://github.com/atishay01/Ai_agent/actions/workflows/ci.yml/badge.svg)](https://github.com/atishay01/Ai_agent/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![LangChain](https://img.shields.io/badge/LangChain-SQL%20Agent-1C3C3C?logo=langchain)](https://python.langchain.com/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -53,8 +53,8 @@ answers; the dashboard is for analysts who want shape-at-a-glance.
 | Backend       | FastAPI + slowapi rate-limiting              |
 | Frontend      | Streamlit (Chat + Dashboard tabs)            |
 | Web data      | Requests, BeautifulSoup                      |
-| Tests         | pytest (~130 tests, mocked externals)        |
-| Lint / format | ruff + black, enforced in CI                 |
+| Tests         | pytest: 180 unit tests (mocked externals) + PostgreSQL integration tests |
+| Lint / types  | ruff + black + mypy, enforced in CI          |
 | Packaging     | Multi-stage Dockerfile + docker-compose      |
 
 ## Data model
@@ -84,25 +84,37 @@ Foreign keys and indexes on all join columns. Full DDL in
 | **Health check**         | `/health` endpoint used by the Docker `HEALTHCHECK`.      |
 | **Trace panel**          | Streamlit renders `intermediate_steps` with SQL syntax highlighting. |
 | **Golden eval suite**    | `eval/run_eval.py` runs 30 cases end-to-end, prints pass/fail + latency + $. |
-| **CI**                   | GitHub Actions: ruff + black + pytest on every push.      |
+| **Read-only DB role**    | `src/seed_readonly_user.sql` — the agent and dashboard connect as `olist_agent`: `SELECT` only, read-only transactions, 30 s statement timeout. Created automatically by docker compose; verified against a real PostgreSQL in CI (`tests/integration`). |
+| **Authentication**       | Optional `X-API-Key` on `/query`, `/metrics` and `/session/*` (the Streamlit UI forwards it). The API logs a warning at start-up for every insecure default (no key, admin DB role, wildcard CORS). |
+| **CI**                   | GitHub Actions: ruff + black + mypy + pytest, a PostgreSQL integration job, and gitleaks secret scanning. Dependabot keeps dependencies current. |
 
 ## Quick start — Docker (recommended)
 
 One command brings up Postgres + FastAPI + Streamlit:
 
 ```
-cp .env.example .env         # then edit GROQ_API_KEY + PG_PASSWORD
+cp .env.example .env         # then edit GROQ_API_KEY, PG_PASSWORD, PG_PASSWORD_AGENT, API_KEY
 docker compose up --build
 ```
 
-Seed the database (one-off, after `olist_db` is healthy):
+On the first start of an empty volume the database container creates the
+read-only `olist_agent` role. The `api` and `ui` containers connect with
+that role; only the one-off ETL below holds the admin credentials.
+
+Load the data (one-off, after `olist_db` is healthy and the Olist CSVs are
+in `data/raw/`):
 
 ```
-docker compose run --rm api python src/etl.py
+docker compose run --rm etl
 ```
 
 Open http://localhost:8501 for the UI and http://localhost:8000/health
-for the API. Tear down with `docker compose down -v`.
+for the API. Postgres is published on `127.0.0.1:5432` only. Tear down
+with `docker compose down -v`.
+
+Upgrading an existing volume? The init script only runs on an empty
+volume; create the role on yours with
+`docker compose exec db sh /docker-entrypoint-initdb.d/10-agent-role.sh`.
 
 ## Manual setup (without Docker)
 
@@ -113,8 +125,11 @@ for the API. Tear down with `docker compose down -v`.
    [Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
    into `data/raw/`.
 5. `psql -U postgres -c "CREATE DATABASE olist_db;"`
-6. Copy `.env.example` to `.env` and fill in `PG_PASSWORD` + `GROQ_API_KEY`.
+6. Copy `.env.example` to `.env` and fill in `PG_PASSWORD`, `PG_PASSWORD_AGENT`
+   and `GROQ_API_KEY`.
 7. `python src/etl.py` — loads ~570K rows across 8 tables in ~90 s.
+   Then create the read-only role (no extra quotes around the password):
+   `psql -U postgres -d olist_db -v agent_password='<PG_PASSWORD_AGENT>' -f src/seed_readonly_user.sql`
 8. In two terminals:
    ```
    python src/api.py              # FastAPI on :8000
@@ -167,13 +182,27 @@ for the API. Tear down with `docker compose down -v`.
 ## Testing
 
 ```
-pytest -q                        # full suite (~130 tests, fully mocked)
-pytest tests/test_agent.py -v    # one module
+pytest -q                          # 180 unit tests, fully mocked, runs offline
+pytest tests/test_sql_guardrail.py -v   # one module
+pytest tests/integration -v        # real PostgreSQL (see below)
 ```
 
-External services (Postgres, Groq, Wikipedia, Frankfurter) are mocked
-with `unittest.mock` — the suite runs offline and CI doesn't need
-any real credentials. Ruff + Black run in the same CI job.
+External services (Groq, Wikipedia, Frankfurter) are mocked with
+`unittest.mock`, so the unit suite needs no credentials. Ruff, Black and
+mypy run in the same CI job.
+
+The integration tests need a PostgreSQL server and the `psql` client:
+
+```
+TEST_PG_HOST=localhost TEST_PG_USER=postgres TEST_PG_PASSWORD=postgres \
+    pytest tests/integration -v
+```
+
+They apply the real `schema.sql`, `marts.sql` and `seed_readonly_user.sql`
+and check, on a live database, that the agent role can read the tables and
+`mart_*` views, cannot write or create anything, survives an ETL re-run, and
+that a runaway query is cancelled by the statement timeout. CI runs them
+against a `postgres:16` service container.
 
 ## Evaluation
 
@@ -212,9 +241,12 @@ Groq are reachable from the runner.
   turns, configurable via `SESSION_HISTORY_TURNS`).
 - Static dataset: the Olist data is a 2016–2018 snapshot. Questions
   like "this month's revenue" can't be answered against live data.
-- Runs locally only. For production, Postgres, FastAPI, and Streamlit
-  would each need their own host (e.g. Supabase + Render + Streamlit
-  Cloud).
+- The golden eval (`eval/run_eval.py`) needs a live database and a Groq
+  key, so it is not run in CI and no pass rate is published here yet; run
+  it yourself and record the result before relying on it.
+- Runs locally only; there is no hosted demo. For production, Postgres,
+  FastAPI, and Streamlit would each need their own host (e.g. Supabase +
+  Render + Streamlit Cloud).
 
 ## Project layout
 
@@ -234,7 +266,10 @@ Groq are reachable from the runner.
 │   ├── api.py             # FastAPI backend (/query, /metrics, /session, /health)
 │   ├── app.py             # Streamlit UI — Chat + Dashboard tabs
 │   └── dashboard.py       # Dashboard queries + rendering (direct Postgres)
-├── tests/                 # ~130 pytest cases; external services mocked
+├── tests/                 # 180 unit tests (external services mocked)
+│   └── integration/       # real-PostgreSQL tests for the read-only role
+├── docker/initdb/         # creates the read-only DB role on first start
+├── SECURITY.md            # security design + production checklist
 ├── eval/
 │   ├── golden.yaml        # 30-case golden set
 │   └── run_eval.py        # CLI harness, prints report + exits non-zero on fail
