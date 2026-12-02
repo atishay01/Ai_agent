@@ -64,3 +64,38 @@ def test_secret_repr_hides_value() -> None:
     s = Settings(_env_file=None, pg_password="do-not-leak", groq_api_key="do-not-leak")
     # SecretStr shows '**********' in repr
     assert "do-not-leak" not in repr(s)
+
+
+# ---------------------------------------------------------------------
+# security_warnings — insecure-by-default settings must be visible.
+# ---------------------------------------------------------------------
+def test_security_warnings_flag_every_insecure_default() -> None:
+    s = Settings(_env_file=None, api_key="", pg_user_agent="", cors_origins=["*"])
+    text = " ".join(s.security_warnings())
+    assert "API_KEY" in text
+    assert "PG_USER_AGENT" in text
+    assert "CORS_ORIGINS" in text
+    assert len(s.security_warnings()) == 3
+
+
+def test_security_warnings_empty_for_hardened_config() -> None:
+    s = Settings(
+        _env_file=None,
+        api_key="a-long-random-value",
+        pg_user_agent="olist_agent",
+        pg_password_agent="x",
+        cors_origins=["http://localhost:8501"],
+    )
+    assert s.security_warnings() == []
+
+
+def test_agent_url_uses_readonly_role_when_configured() -> None:
+    s = Settings(
+        _env_file=None,
+        pg_user="admin",
+        pg_password="admin_pw",
+        pg_user_agent="olist_agent",
+        pg_password_agent="agent_pw",
+    )
+    assert "olist_agent:agent_pw@" in s.agent_database_url
+    assert "admin" not in s.agent_database_url

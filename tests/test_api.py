@@ -169,6 +169,38 @@ def test_query_requires_api_key_when_configured(monkeypatch) -> None:
     importlib.reload(api)
 
 
+def test_metrics_and_session_require_api_key_when_configured(monkeypatch) -> None:
+    """/metrics leaks operational data and DELETE /session mutates state, so both
+    must sit behind the API key. /health stays open for container probes."""
+    import importlib
+
+    monkeypatch.setenv("API_KEY", "secret-abc")
+    import config
+
+    config.get_settings.cache_clear()
+    config.settings = config.get_settings()
+    import api
+
+    importlib.reload(api)
+    c = TestClient(api.app)
+    good = {"X-API-Key": "secret-abc"}
+
+    assert c.get("/metrics").status_code == 401
+    assert c.get("/metrics", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert c.get("/metrics", headers=good).status_code == 200
+
+    assert c.delete("/session/abc").status_code == 401
+    assert c.delete("/session/abc", headers=good).status_code == 204
+
+    assert c.get("/health").status_code == 200  # probes need no key
+
+    # Cleanup: restore no-auth state for subsequent tests.
+    monkeypatch.setenv("API_KEY", "")
+    config.get_settings.cache_clear()
+    config.settings = config.get_settings()
+    importlib.reload(api)
+
+
 # ---------------------------------------------------------------------
 # Rate-limit keying — per-user when X-API-Key is set, else per-IP.
 # ---------------------------------------------------------------------

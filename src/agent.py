@@ -15,6 +15,8 @@ Features:
 
 from __future__ import annotations
 
+from typing import cast
+
 from langchain_community.agent_toolkits.sql.base import create_sql_agent
 from langchain_community.utilities import SQLDatabase
 from langchain_groq import ChatGroq
@@ -202,32 +204,36 @@ def _db() -> SafeSQLDatabase:
     # Connect with the read-only role. The SQL guardrail is the first
     # line of defence; the role is the second — even if the guardrail
     # had a bug, the database itself would refuse a write.
-    return SafeSQLDatabase.from_uri(
-        get_agent_connection_string(),
-        include_tables=[
-            # Base tables
-            "customers",
-            "sellers",
-            "products",
-            "geolocation",
-            "orders",
-            "order_items",
-            "order_payments",
-            "order_reviews",
-            # Semantic-layer views (see src/marts.sql)
-            "mart_revenue_by_month",
-            "mart_revenue_by_category",
-            "mart_state_performance",
-        ],
-        view_support=True,
-        sample_rows_in_table_info=2,
+    # ``from_uri`` is typed to return the base class; at runtime it builds ``cls``.
+    return cast(
+        SafeSQLDatabase,
+        SafeSQLDatabase.from_uri(
+            get_agent_connection_string(),
+            include_tables=[
+                # Base tables
+                "customers",
+                "sellers",
+                "products",
+                "geolocation",
+                "orders",
+                "order_items",
+                "order_payments",
+                "order_reviews",
+                # Semantic-layer views (see src/marts.sql)
+                "mart_revenue_by_month",
+                "mart_revenue_by_category",
+                "mart_state_performance",
+            ],
+            view_support=True,
+            sample_rows_in_table_info=2,
+        ),
     )
 
 
 def _llm() -> ChatGroq:
-    return ChatGroq(
+    return ChatGroq(  # type: ignore[call-arg]  # stop_sequences is optional at runtime
         model=settings.groq_model,
-        api_key=settings.groq_api_key.get_secret_value(),
+        api_key=settings.groq_api_key,
         temperature=0,
     )
 

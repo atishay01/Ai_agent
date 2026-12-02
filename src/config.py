@@ -107,6 +107,32 @@ class Settings(BaseSettings):
             f"@{self.pg_host}:{self.pg_port}/{self.pg_database}"
         )
 
+    def security_warnings(self) -> list[str]:
+        """Human-readable warnings for insecure-by-default settings.
+
+        Dev defaults stay permissive so the project runs with zero setup;
+        this makes the trade-off visible instead of silent. The API logs
+        every entry at start-up.
+        """
+        warnings: list[str] = []
+        if not self.api_key.get_secret_value():
+            warnings.append(
+                "API_KEY is empty: /query, /metrics and /session are open to anyone "
+                "who can reach this service. Set API_KEY before exposing it."
+            )
+        if not self.pg_user_agent:
+            warnings.append(
+                "PG_USER_AGENT is empty: the agent connects with the admin database "
+                "role (write access). Run src/seed_readonly_user.sql and set "
+                "PG_USER_AGENT / PG_PASSWORD_AGENT."
+            )
+        if "*" in self.cors_origins:
+            warnings.append(
+                "CORS_ORIGINS allows every origin ('*'). Restrict it to the origins "
+                "that actually call this API."
+            )
+        return warnings
+
     @property
     def agent_database_url(self) -> str:
         """SQLAlchemy connection URL — read-only role.
