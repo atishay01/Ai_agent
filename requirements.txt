@@ -9,7 +9,7 @@ loguru==0.7.2
 fastapi==0.115.5
 uvicorn[standard]==0.32.1
 slowapi==0.1.9
-sqlparse==0.5.1
+sqlparse==0.6.1
 streamlit==1.40.1
 requests==2.32.3
 beautifulsoup4==4.12.3
